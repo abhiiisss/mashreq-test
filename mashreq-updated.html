@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Image Scratch Reveal</title>
+
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background-color: white;
+      overflow: hidden; /* Prevent scrolling */
+    }
+
+    #container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(
+        to bottom,
+        #fff4e5 0%,    /* very light cream highlight */
+        #ffe0b2 30%,   /* soft pale orange */
+        #feb252 100%   /* your base warm orange */
+      );
+      overflow: hidden;
+    }
+
+    #bottomImg, #topCanvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      z-index: 1; /* Ensure canvas and bottom image are at the base layer */
+    }
+
+    #topCanvas {
+      touch-action: none;
+    }
+
+    #bottomImg {
+      visibility: hidden; /* Initially hidden until fully loaded */
+    }
+
+    .close-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: none;
+      border: none;
+      font-size: 20px;
+      color: white;
+      background-color: grey;
+      border-radius: 50%;
+      cursor: pointer;
+      z-index: 1000; /* Higher z-index to keep the button on top */
+    }
+
+    #Logo {
+      position: absolute;
+      width: auto;
+      max-width: 30%;
+      height: auto;
+      top: 10%; /* 30% gap from the top of the container */
+      left: 50%;
+      transform: translateX(-50%);
+      object-fit: contain; /* Prevent distortion */
+      z-index: 100; /* Higher z-index to place it above the canvas */
+    }
+
+    #Overlay {
+      position: absolute;
+      width: auto;
+      max-width: 30%;
+      height: auto;
+      bottom: 10%; /* 30% gap from the bottom of the container */
+      left: 50%;
+      transform: translateX(-50%);
+      object-fit: contain; /* Prevent distortion */
+      z-index: 100; /* Higher z-index to place it above the canvas */
+    }
+
+    #leftParty, #rightParty {
+      position: absolute;
+      bottom: 9%;
+      width: 15%;
+      height: auto;
+      z-index: 200;
+      animation: popIn 0.4s ease-out;
+    }
+
+    #leftParty { left: 5px; }
+    #rightParty { right: 5px; }
+
+    @keyframes popIn {
+      0% { transform: scale(0.5) rotate(var(--angle)); opacity: 0; }
+      100% { transform: scale(1) rotate(var(--angle)); opacity: 1; }
+    }
+
+    #leftParty, #rightParty {
+      animation: popIn 0.4s ease-out;
+    }
+
+    #confettiCanvas {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 150;
+    }
+
+    #gestureImg {
+      position: absolute;
+      z-index: 250; /* Ensure it is above everything */
+      width: 15%;
+      height: auto;
+      top: 50%;
+      border-radius: 50%;
+      background-color: white;
+      left: 50%;
+      transform: translateX(-50%);
+      animation: floatSideways 1s ease-in-out infinite;
+      pointer-events: none; /* Let touches pass through it */
+    }
+
+    @keyframes floatSideways {
+      0% { transform: translateX(-50%) translateX(-50px); }
+      50% { transform: translateX(-50%) translateX(50px); }
+      100% { transform: translateX(-50%) translateX(-50px); }
+    }
+
+    @media (max-width: 480px) {
+      .close-btn {
+        width: 50px; /* Adjust width for mobile */
+        height: 50px; /* Adjust height for mobile */
+        font-size: 40px; /* Adjust font size for mobile */
+      }
+      #Logo, #Overlay {
+        max-width: 65%; /* Make sure the images are responsive */
+        height: 30%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <button class="close-btn" onclick="closeAd()">×</button>
+
+    <img id="bottomImg" />
+    <canvas id="topCanvas"></canvas>
+
+    <!-- Optional brand layers
+    <img id="Logo" src="./assets/Logo.png">
+    <img id="Overlay" src="./assets/Overlay.png">
+    -->
+
+    <img id="leftParty" src="https://www.napptix.com/images/right.png" style="display:none;" />
+    <img id="rightParty" src="https://www.napptix.com/images/left.png" style="display:none;" />
+    <canvas id="confettiCanvas"></canvas>
+    <img id="gestureImg" src="https://www.napptix.com/images/gesture.png" style="display:none;" />
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const container = document.getElementById('container');
+      const bottomImg = document.getElementById('bottomImg');
+      const topCanvas = document.getElementById('topCanvas');
+      const ctx = topCanvas.getContext('2d');
+      const gestureImg = document.getElementById('gestureImg');
+
+      let scratching = false;
+      let revealTriggered = false; // prevent multiple triggers
+      const brushSize = 50;
+
+      // Prevent multiple bindings
+      let bottomClickBound = false;
+
+      // --- track top image to draw with aspect-fit (no stretch) ---
+       const topImg = new Image();
+    topImg.crossOrigin = 'anonymous'
+      topImg.src = 'https://www.napptix.com/images/Top_image.jpeg';
+
+      function resizeCanvas() {
+        topCanvas.width = container.clientWidth;
+        topCanvas.height = container.clientHeight;
+        // redraw the top image with aspect-fit whenever we resize
+        if (topImg.complete && topImg.naturalWidth) {
+          drawTopImageAspectFit();
+        }
+      }
+
+      // --- draw top image with aspect-fit onto the canvas ---
+      function drawTopImageAspectFit() {
+        const cw = topCanvas.width;
+        const ch = topCanvas.height;
+        const iw = topImg.naturalWidth;
+        const ih = topImg.naturalHeight;
+
+        // compute scale to fit (contain) without distortion
+        const scale = Math.min(cw / iw, ch / ih);
+        const drawW = iw * scale;
+        const drawH = ih * scale;
+        const dx = (cw - drawW) / 2;
+        const dy = (ch - drawH) / 2;
+
+        // clear and draw letterboxed (no stretching)
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(topImg, dx, dy, drawW, drawH);
+      }
+
+      topImg.onload = function () {
+        resizeCanvas();
+        drawTopImageAspectFit();
+
+        bottomImg.src = 'https://www.napptix.com/images/Bottom_image.jpeg';
+        bottomImg.onload = () => {
+          bottomImg.style.visibility = 'visible';
+          gestureImg.style.display = 'block';
+          bottomImg.style.pointerEvents = 'none'; // disable click until reveal
+        };
+      };
+
+      function handleFadeOut() {
+        topCanvas.style.transition = 'opacity 1s ease';
+        topCanvas.style.opacity = '0';
+
+        topCanvas.addEventListener('transitionend', function revealCelebration() {
+          topCanvas.removeEventListener('transitionend', revealCelebration);
+
+          // ✅ Enable bottom image click now
+          topCanvas.style.pointerEvents = 'none';
+          bottomImg.style.pointerEvents = 'auto';
+          bottomImg.style.cursor = 'pointer';
+
+          if (!bottomClickBound) {
+            bottomImg.addEventListener('click', function () {
+              window.open('https://napptix.g2afse.com/click?pid=18&offer_id=452', '_blank'); // change URL as needed
+            });
+            bottomClickBound = true;
+          }
+
+          document.getElementById('leftParty').style.display = 'block';
+          document.getElementById('rightParty').style.display = 'block';
+          launchConfetti();
+        });
+      }
+
+      let lastX, lastY;
+
+      function scratch(e) {
+        if (!scratching || revealTriggered) return;
+
+        // prevent page scroll during touch scratch
+        if (e.cancelable) e.preventDefault();
+
+        let x, y;
+        const rect = topCanvas.getBoundingClientRect();
+
+        if (e.touches && e.touches[0]) {
+          const touch = e.touches[0];
+          x = touch.clientX - rect.left;
+          y = touch.clientY - rect.top;
+        } else {
+          x = e.clientX - rect.left;
+          y = e.clientY - rect.top;
+        }
+
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round'; // smooth edges
+        ctx.lineWidth = brushSize;
+
+        if (lastX === undefined || lastY === undefined) {
+          lastX = x;
+          lastY = y;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+
+        lastX = x;
+        lastY = y;
+
+        checkScratchPercentage();
+      }
+
+      function startScratching(e) {
+        scratching = true;
+        gestureImg.style.display = 'none';
+        lastX = undefined;
+        lastY = undefined;
+        // prevent scroll jump when the first touch starts
+        if (e && e.cancelable) e.preventDefault();
+      }
+
+      function stopScratching() {
+        scratching = false;
+      }
+
+      function checkScratchPercentage() {
+        const imageData = ctx.getImageData(0, 0, topCanvas.width, topCanvas.height);
+        let clearedPixels = 0;
+        const totalPixels = imageData.data.length / 4;
+
+        for (let i = 3; i < imageData.data.length; i += 4) {
+          if (imageData.data[i] === 0) clearedPixels++;
+        }
+
+        const percent = (clearedPixels / totalPixels) * 100;
+
+        if (percent >= 25 && !revealTriggered) {
+          revealTriggered = true;
+          setTimeout(handleFadeOut, 500); // reveal after 0.5 sec
+        }
+      }
+
+      // Mouse
+      topCanvas.addEventListener('mousedown', startScratching);
+      topCanvas.addEventListener('mouseup', stopScratching);
+      topCanvas.addEventListener('mousemove', scratch);
+
+      // Touch (passive:false so we can preventDefault to stop page scroll)
+      topCanvas.addEventListener('touchstart', startScratching, { passive: false });
+      topCanvas.addEventListener('touchend', stopScratching, { passive: false });
+      topCanvas.addEventListener('touchmove', scratch, { passive: false });
+
+      window.addEventListener('resize', resizeCanvas);
+    });
+
+    function closeAd() {
+      document.getElementById('container').style.display = 'none';
+    }
+
+    function launchConfetti() {
+      const canvas = document.getElementById('confettiCanvas');
+      const ctx = canvas.getContext('2d');
+      const confettiCount = 80;
+      const confetti = [];
+
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      for (let i = 0; i < confettiCount; i++) {
+        confetti.push({
+          x: Math.random() * canvas.width,
+          y: canvas.height + Math.random() * 50,
+          width: Math.random() * 8 + 4,
+          height: Math.random() * 14 + 6,
+          color: `hsl(${Math.random() * 360}, 100%, 60%)`,
+          speedY: -(Math.random() * 14 + 10),
+          speedX: (Math.random() - 0.5) * 6,
+          rotation: Math.random() * 360,
+          rotationSpeed: Math.random() * 4 - 2,
+          alpha: 1
+        });
+      }
+
+      let animationFrame;
+      let startTime = Date.now();
+      const gravity = 0.35;
+      const fadeSpeed = 0.015;
+
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        confetti.forEach(c => {
+          ctx.save();
+          ctx.globalAlpha = c.alpha;
+          ctx.translate(c.x, c.y);
+          ctx.rotate((c.rotation * Math.PI) / 180);
+          ctx.fillStyle = c.color;
+          ctx.fillRect(-c.width / 2, -c.height / 2, c.width, c.height);
+          ctx.restore();
+        });
+      }
+
+      function update() {
+        confetti.forEach(c => {
+          c.x += c.speedX;
+          c.y += c.speedY;
+          c.speedY += gravity;
+          c.rotation += c.rotationSpeed;
+          c.alpha -= fadeSpeed;
+        });
+      }
+
+      function loop() {
+        const elapsed = Date.now() - startTime;
+        if (elapsed < 2000) {
+          draw();
+          update();
+          animationFrame = requestAnimationFrame(loop);
+        } else {
+          cancelAnimationFrame(animationFrame);
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          const left = document.getElementById('leftParty');
+          const right = document.getElementById('rightParty');
+
+          [left, right].forEach(img => {
+            img.style.transition = 'opacity 0.8s ease';
+            img.style.opacity = '0';
+          });
+
+          setTimeout(() => {
+            left.style.display = 'none';
+            right.style.display = 'none';
+          }, 800);
+        }
+      }
+
+      loop();
+    }
+  </script>
+</body>
+</html>
